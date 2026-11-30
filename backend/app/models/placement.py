@@ -1,11 +1,14 @@
 from datetime import date, datetime
 
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import ARRAY, Boolean, Date, DateTime, Enum, ForeignKey, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import ApplicationStatus, JobType, OfferStatus, RegistrationStatus, VerificationStatus
-from app.models.user import Recruiter, Student
+from app.models.enums import (
+    ApplicationStatus, EmailStatus, JobType, NotificationKind, OfferStatus, RegistrationStatus, VerificationStatus,
+)
+from app.models.user import Recruiter, Student, User
 
 
 class StudentDocument(Base):
@@ -137,3 +140,37 @@ class DriveRegistration(Base):
 
     drive: Mapped[PlacementDrive] = relationship()
     student: Mapped[Student] = relationship()
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[NotificationKind] = mapped_column(Enum(NotificationKind, name="notification_kind"))
+    title: Mapped[str] = mapped_column(String(200))
+    message: Mapped[str] = mapped_column(Text)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    email_status: Mapped[EmailStatus] = mapped_column(Enum(EmailStatus, name="email_status"), default=EmailStatus.SKIPPED)
+    # Set for reminders so the same reminder is never sent twice to the same user.
+    dedupe_key: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped[User] = relationship()
+
+    __table_args__ = (UniqueConstraint("user_id", "dedupe_key", name="uq_notification_dedupe"),)
+
+
+class AnalyticsOutput(Base):
+    """Approved analytics result (from the data science team) imported by the placement cell."""
+
+    __tablename__ = "analytics_outputs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(200))
+    approved_by: Mapped[str] = mapped_column(String(150))
+    metrics: Mapped[list[dict]] = mapped_column(JSONB, default=list)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

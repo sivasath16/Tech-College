@@ -9,14 +9,15 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models import (
-    Announcement, Application, ApplicationStatus, AuditLog, DriveRegistration, Job, PlacementDrive, PlacementStatus,
-    Recruiter, RegistrationStatus, Role, Student, StudentDocument, User, VerificationStatus,
+    Announcement, Application, ApplicationStatus, AuditLog, DriveRegistration, Job, NotificationKind, PlacementDrive,
+    PlacementStatus, Recruiter, RegistrationStatus, Role, Student, StudentDocument, User, VerificationStatus,
 )
 from app.schemas.admin import (
     ActiveUpdate, AdminApplicationOut, AdminJobOut, AdminSummary, AttendanceUpdate, AuditLogOut, DriveIn, DriveOut,
     DriveParticipation, PlacementUpdate, RegistrationRow, StudentApplicationBrief, StudentDetail, StudentRow,
 )
 from app.schemas.auth import AnnouncementCreate, AnnouncementOut, RecruiterAdminOut, RejectRequest
+from app.notifications import eligible_student_users, notify, send_reminders
 from app.services import utcnow
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -200,6 +201,17 @@ def _decide_job(db: Session, job_id: int, admin: User, decision: VerificationSta
     job.verification_status, job.rejection_reason, job.verified_by = decision, reason, admin.id
     _audit(db, admin, f"JOB_{decision.value}", "job", job.id, title=job.title,
            company=job.recruiter.company_name, reason=reason)
+    company = job.recruiter.company_name
+    if decision == VerificationStatus.APPROVED:
+        notify(db, [job.recruiter.user], NotificationKind.JOB_REVIEW, f"Posting approved: {job.title}",
+               f"Your posting {job.title} was verified and is now visible to students.")
+        if job.is_active and job.deadline >= date.today():
+            notify(db, eligible_student_users(db, float(job.min_cgpa), job.eligible_departments),
+                   NotificationKind.NEW_JOB, f"New {job.job_type.value.lower()}: {job.title}",
+                   f"{company} is hiring for {job.title} ({job.location}). Apply by {job.deadline:%d %b %Y}.")
+    else:
+        notify(db, [job.recruiter.user], NotificationKind.JOB_REVIEW, f"Posting rejected: {job.title}",
+               f"Your posting {job.title} was rejected: {reason}")
     db.commit()
     return _job_out(db, job)
 
@@ -267,6 +279,9 @@ def create_drive(body: DriveIn, db: Session = Depends(get_db), admin: User = Dep
             title=f"Placement drive: {drive.title}", created_by=admin.id,
             body=f"{drive.company_name} on {when:%d %b %Y, %H:%M} UTC at {drive.venue}. {drive.description}"))
     _audit(db, admin, "DRIVE_CREATED", "drive", drive.id, title=drive.title, announced=body.announce)
+    notify(db, eligible_student_users(db, float(drive.min_cgpa), drive.departments), NotificationKind.NEW_DRIVE,
+           f"New placement drive: {drive.title}",
+           f"{drive.company_name} on {when:%d %b %Y at %H:%M} UTC at {drive.venue}. Register under Drives & Updates.")
     db.commit()
     return _drive_out(drive)
 

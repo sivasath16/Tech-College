@@ -5,13 +5,14 @@ import ApplicationsPanel from '../components/admin/ApplicationsPanel'
 import DrivesPanel from '../components/admin/DrivesPanel'
 import JobsPanel from '../components/admin/JobsPanel'
 import OverviewPanel from '../components/admin/OverviewPanel'
+import ReportsPanel from '../components/admin/ReportsPanel'
 import RecruitersPanel from '../components/admin/RecruitersPanel'
 import StudentsPanel from '../components/admin/StudentsPanel'
 
 const NAV = [
   ['overview', '📊', 'Overview'], ['students', '🎓', 'Students'], ['recruiters', '🏢', 'Recruiters'],
   ['jobs', '📝', 'Job Verification'], ['drives', '📅', 'Placement Drives'],
-  ['announcements', '📣', 'Announcements'], ['applications', '📋', 'Applications'],
+  ['announcements', '📣', 'Announcements'], ['applications', '📋', 'Applications'], ['reports', '📈', 'Reports & Analytics'],
 ]
 
 export default function AdminDashboard() {
@@ -39,6 +40,7 @@ export default function AdminDashboard() {
         {view === 'jobs' && <JobsPanel onChange={loadSummary} />}
         {view === 'drives' && <DrivesPanel onChange={loadSummary} />}
         {view === 'announcements' && <AnnouncementsPanel />}
+        {view === 'reports' && <ReportsPanel />}
         {view === 'applications' && <ApplicationsPanel onChange={loadSummary} />}
       </section>
     </div>

@@ -26,5 +26,8 @@ cd frontend && npm install && cp .env.example .env && npm run dev   # http://loc
 - Recruiter (Phase 4): company profile + logo, job/internship postings (CGPA and department eligibility), candidate search, applicant review, shortlisting, interview scheduling, selection. Demo: `hr@acme.com` / `Passw0rdOK` after `scripts.seed_demo`.
 - Admin (Phase 5): dashboard summary, student database (search, record view, activate/deactivate, placement status), recruiter approval, **job verification (new postings stay hidden from students until approved)**, placement drives, announcements, application tracking, placement confirmation, audit log.
 - Workflows (Phase 6): enforced application status transitions with a recorded history, drive registration with eligibility checks, admin attendance and participation tracking, recruiter offer-letter upload (PDF) and student accept / decline (accepting marks the student PLACED).
+- Reports & notifications (Phase 7): Admin reports (placement statistics, departments, companies, drive participation, applications by job, CSV export), import of approved analytics outputs, in-app notifications with a bell for every role, interview / drive reminders and optional email.
+  - Email is off until `SMTP_HOST` is set in `.env` (see `.env.example`); without it notifications stay in-app and emails are logged and skipped.
+  - Reminders: `.venv/bin/python -m scripts.send_reminders` (run hourly from cron) or the Admin "Send reminders now" button.
 - Roles (STUDENT / RECRUITER / ADMIN) enforced by `require_roles` on the API and `ProtectedRoute` in the UI.
 - Default admin (change in `.env`): `admin@college.edu` / `Admin@12345`.

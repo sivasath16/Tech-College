@@ -48,3 +48,13 @@ export function Timeline({ events }) {
     </ol>
   )
 }
+
+// Authenticated file download (the Bearer token cannot be sent by a plain <a href>).
+export async function downloadFile(url, filename) {
+  const { data } = await api.get(url, { responseType: 'blob' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(data)
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(link.href)
+}

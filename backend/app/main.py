@@ -3,9 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
-from app.routers import admin, announcements, auth, recruiter, student
+from app.routers import admin, announcements, auth, notifications, reports, recruiter, student
 
-app = FastAPI(title="College Placement Management Portal API", version="0.4.0")
+app = FastAPI(title="College Placement Management Portal API", version="0.7.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -18,6 +18,8 @@ API = "/api/v1"
 app.include_router(auth.router, prefix=API)
 app.include_router(admin.router, prefix=API)
 app.include_router(announcements.router, prefix=API)
+app.include_router(reports.router, prefix=API)
+app.include_router(notifications.router, prefix=API)
 app.include_router(student.router, prefix=API)
 app.include_router(recruiter.router, prefix=API)
 

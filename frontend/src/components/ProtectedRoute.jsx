@@ -11,3 +11,10 @@ export default function ProtectedRoute({ role, children }) {
   if (user.role !== role) return <Navigate to={homeFor(user.role)} replace />
   return children
 }
+
+// Any signed-in role (anonymous -> /login).
+export function RequireLogin({ children }) {
+  const { user, loading } = useAuth()
+  if (loading) return <p className="center muted">Loading…</p>
+  return user ? children : <Navigate to="/login" replace />
+}

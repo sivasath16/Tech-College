@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import NotificationBell from './NotificationBell'
 import { homeFor } from './ProtectedRoute'
 
 export default function Navbar() {
@@ -12,6 +13,7 @@ export default function Navbar() {
         {user ? (
           <>
             <Link to={homeFor(user.role)}>Dashboard</Link>
+            <NotificationBell />
             <button className="btn ghost" onClick={() => { logout(); navigate('/') }}>Logout</button>
           </>
         ) : (

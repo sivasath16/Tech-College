@@ -19,6 +19,14 @@ class Settings(BaseSettings):
     max_certificates: int = 10
     otp_expire_minutes: int = 5
     otp_max_attempts: int = 5
+    # Email notifications are optional: with no SMTP host configured they are logged and skipped.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "Placement Portal <no-reply@college.edu>"
+    smtp_starttls: bool = True
+    reminder_hours: int = 24
     admin_email: str = "admin@college.edu"
     admin_password: str = "Admin@12345"
 

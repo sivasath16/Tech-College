@@ -9,14 +9,15 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models import (
-    Application, ApplicationStatus, DriveRegistration, Job, JobType, OfferStatus, PlacementDrive, PlacementStatus,
-    Recruiter, RegistrationStatus, Role, Student, StudentDocument, User, VerificationStatus,
+    Application, ApplicationStatus, DriveRegistration, Job, JobType, NotificationKind, OfferStatus, PlacementDrive,
+    PlacementStatus, Recruiter, RegistrationStatus, Role, Student, StudentDocument, User, VerificationStatus,
 )
 from app.schemas.auth import StudentOut
 from app.schemas.student import (
     ApplicationOut, ApplyRequest, DashboardSummary, DocumentOut, DocumentsOut, DriveOut, InterviewUpdateOut, JobOut,
     AttendanceOut, OfferDecision, OfferOut, OfferUpdateOut, ProfileUpdate,
 )
+from app.notifications import notify
 from app.services import CERTIFICATE_EXTS, RESUME_EXTS, delete_file, record_event, save_document, utcnow
 
 router = APIRouter(prefix="/student", tags=["Student"])
@@ -192,6 +193,8 @@ def apply_to_job(body: ApplyRequest, db: Session = Depends(get_db), student: Stu
     db.add(application)
     db.flush()
     record_event(db, application, None, ApplicationStatus.APPLIED, "STUDENT", "Application submitted")
+    notify(db, [job.recruiter.user], NotificationKind.APPLICATION, f"New application: {job.title}",
+           f"{student.full_name} ({student.college_id}, CGPA {float(student.degree_cgpa):g}) applied for {job.title}.")
     db.commit()
     db.refresh(application)
     return _application_out(application)
@@ -324,6 +327,8 @@ def respond_to_offer(application_id: int, body: OfferDecision, db: Session = Dep
         student.placement_status = PlacementStatus.PLACED
     else:
         a.offer.status = OfferStatus.DECLINED
+    notify(db, [a.job.recruiter.user], NotificationKind.OFFER, f"Offer {a.offer.status.value.lower()}: {a.job.title}",
+           f"{student.full_name} {a.offer.status.value.lower()} the offer for {a.job.title}.")
     db.commit()
     return OfferUpdateOut(application_id=a.id, job_title=a.job.title, company_name=a.job.recruiter.company_name,
                           status=a.offer.status, package=a.offer.package, joining_date=a.offer.joining_date,

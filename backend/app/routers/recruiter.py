@@ -9,14 +9,15 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models import (
-    Application, ApplicationStatus, Interview, Job, OfferLetter, OfferStatus, PlacementStatus, Recruiter, Role,
-    Student, User, VerificationStatus,
+    Application, ApplicationStatus, Interview, Job, NotificationKind, OfferLetter, OfferStatus, PlacementStatus,
+    Recruiter, Role, Student, User, VerificationStatus,
 )
 from app.schemas.auth import RecruiterOut
 from app.schemas.recruiter import (
     ApplicantOut, CandidateOut, CompanyProfileUpdate, InterviewIn, JobIn, RecruiterJobOut, RecruiterSummary,
     StatusUpdate,
 )
+from app.notifications import notify
 from app.services import delete_file, record_event, save_document, save_logo, utcnow
 
 router = APIRouter(prefix="/recruiter", tags=["Recruiter"])
@@ -225,6 +226,9 @@ def update_status(application_id: int, body: StatusUpdate, db: Session = Depends
         raise HTTPException(status.HTTP_409_CONFLICT, f"Cannot change status from {a.status.value} to {target.value}")
     record_event(db, a, a.status, target, "RECRUITER")
     a.status = target
+    notify(db, [a.student.user], NotificationKind.APPLICATION_STATUS, f"Application update: {a.job.title}",
+           f"Your application for {a.job.title} at {a.job.recruiter.company_name} is now "
+           f"{target.value.replace('_', ' ').title()}.")
     db.commit()
     return _applicant_out(a)
 
@@ -243,6 +247,9 @@ def schedule_interview(application_id: int, body: InterviewIn, db: Session = Dep
     if a.status != ApplicationStatus.INTERVIEW_SCHEDULED:
         record_event(db, a, a.status, ApplicationStatus.INTERVIEW_SCHEDULED, "RECRUITER", f"{body.mode} interview")
     a.status = ApplicationStatus.INTERVIEW_SCHEDULED
+    notify(db, [a.student.user], NotificationKind.INTERVIEW, f"Interview scheduled: {a.job.title}",
+           f"{a.job.recruiter.company_name} scheduled an interview on {when:%d %b %Y at %H:%M} UTC "
+           f"({body.mode}: {body.location.strip()}).")
     db.commit()
     db.refresh(a)
     return _applicant_out(a)
@@ -278,6 +285,8 @@ async def issue_offer(application_id: int, package: str = Form(min_length=2, max
         a.offer = OfferLetter()
     a.offer.status, a.offer.package, a.offer.joining_date, a.offer.file_path = (
         OfferStatus.ISSUED, package.strip(), joining_date, path)
+    notify(db, [a.student.user], NotificationKind.OFFER, f"Offer letter: {a.job.title}",
+           f"{recruiter.company_name} issued you an offer letter ({package.strip()}). Open Drives & Updates to view it.")
     db.commit()
     delete_file(old_path)
     db.refresh(a)
