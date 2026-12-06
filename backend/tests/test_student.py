@@ -5,10 +5,9 @@ from app.models import (
     Application, ApplicationStatus, Interview, Job, JobType, OfferLetter, OfferStatus, PlacementDrive, Recruiter,
     VerificationStatus,
 )
-from tests.conftest import PNG, auth, register_recruiter, register_student
+from tests.conftest import PDF, PNG, auth, make_docx, register_recruiter, register_student
 
-PDF = b"%PDF-1.4\n" + b"0" * 64
-DOCX = b"PK\x03\x04" + b"0" * 64
+DOCX = make_docx()
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 S = "/api/v1/student"
 SECOND = {"email": "ben@college.edu", "college_id": "cs2026002", "mobile": "9876500000"}

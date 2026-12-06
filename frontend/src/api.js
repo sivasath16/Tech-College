@@ -10,6 +10,17 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+// A rejected token (expired, deactivated account, password changed elsewhere) ends the session.
+const PROTECTED = ['/student', '/recruiter', '/admin', '/notifications', '/account']
+api.interceptors.response.use((r) => r, (err) => {
+  const url = err.config?.url || ''
+  if (err.response?.status === 401 && !url.startsWith('/auth/login') && localStorage.getItem('token')) {
+    localStorage.removeItem('token')
+    if (PROTECTED.some((p) => window.location.pathname.startsWith(p))) window.location.assign('/login')
+  }
+  return Promise.reject(err)
+})
+
 // Turn FastAPI error payloads (string or validation list) into one readable message.
 export function errorMessage(err) {
   const detail = err.response?.data?.detail

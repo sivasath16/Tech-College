@@ -6,6 +6,7 @@ a request and a rolled-back change never sends an email. Without SMTP the email 
 """
 import logging
 import smtplib
+import ssl
 import socket
 import threading
 from datetime import timedelta
@@ -34,9 +35,15 @@ def send_email(to: str, subject: str, body: str) -> None:
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = settings.smtp_from, to, subject
     msg.set_content(body)
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10, local_hostname=socket.gethostname()) as smtp:
-        if settings.smtp_starttls:
-            smtp.starttls()
+    context = ssl.create_default_context()  # verifies the server certificate and host name
+    if settings.smtp_port == 465:  # implicit TLS
+        client = smtplib.SMTP_SSL(settings.smtp_host, 465, timeout=10, local_hostname=socket.gethostname(),
+                                  context=context)
+    else:
+        client = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10, local_hostname=socket.gethostname())
+    with client as smtp:
+        if settings.smtp_starttls and settings.smtp_port != 465:
+            smtp.starttls(context=context)
         if settings.smtp_user:
             smtp.login(settings.smtp_user, settings.smtp_password)
         smtp.send_message(msg)

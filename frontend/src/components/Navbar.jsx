@@ -14,6 +14,7 @@ export default function Navbar() {
           <>
             <Link to={homeFor(user.role)}>Dashboard</Link>
             <NotificationBell />
+            <Link to="/account/password">Account</Link>
             <button className="btn ghost" onClick={() => { logout(); navigate('/') }}>Logout</button>
           </>
         ) : (

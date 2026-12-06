@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.audit import audit
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models import (
-    AnalyticsOutput, Application, ApplicationStatus, AuditLog, DriveRegistration, Job, OfferLetter, OfferStatus,
+    AnalyticsOutput, Application, ApplicationStatus, DriveRegistration, Job, OfferLetter, OfferStatus,
     PlacementDrive, PlacementStatus, Recruiter, RegistrationStatus, Role, Student, User,
 )
 from app.notifications import send_reminders
@@ -178,7 +180,7 @@ CSV_REPORTS = {"departments": department_report, "companies": company_report, "d
 
 
 @router.get("/reports/{name}/export")
-def export_report(name: str, db: Session = Depends(get_db), _: User = Depends(admin_only)):
+def export_report(name: str, db: Session = Depends(get_db), admin: User = Depends(admin_only)):
     """Download a report as CSV (departments, companies, drives or applications)."""
     if name not in CSV_REPORTS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown report. Choose one of: {', '.join(CSV_REPORTS)}")
@@ -189,7 +191,10 @@ def export_report(name: str, db: Session = Depends(get_db), _: User = Depends(ad
         writer.writeheader()
         for row in rows:
             # Prefix cells that a spreadsheet would execute as a formula.
-            writer.writerow({k: f"'{v}" if isinstance(v, str) and v[:1] in "=+-@" else v for k, v in row.items()})
+            writer.writerow({k: f"'{v}" if isinstance(v, str) and v and v[0] in "=+-@\t\r" else v
+                             for k, v in row.items()})
+    audit(db, admin, "REPORT_EXPORTED", "report", None, report=name, rows=len(rows))
+    db.commit()
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{name}_report.csv"'})
 
@@ -208,8 +213,7 @@ def import_analytics(body: AnalyticsIn, db: Session = Depends(get_db), admin: Us
                            metrics=[m.model_dump() for m in body.metrics])
     db.add(item)
     db.flush()
-    db.add(AuditLog(admin_id=admin.id, action="ANALYTICS_IMPORTED", entity_type="analytics", entity_id=item.id,
-                    details={"title": item.title, "approved_by": item.approved_by}))
+    audit(db, admin, "ANALYTICS_IMPORTED", "analytics", item.id, title=item.title, approved_by=item.approved_by)
     db.commit()
     return item
 
@@ -219,8 +223,7 @@ def delete_analytics(item_id: int, db: Session = Depends(get_db), admin: User = 
     item = db.get(AnalyticsOutput, item_id)
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Analytics output not found")
-    db.add(AuditLog(admin_id=admin.id, action="ANALYTICS_REMOVED", entity_type="analytics", entity_id=item.id,
-                    details={"title": item.title}))
+    audit(db, admin, "ANALYTICS_REMOVED", "analytics", item.id, title=item.title)
     db.delete(item)
     db.commit()
 
@@ -228,10 +231,12 @@ def delete_analytics(item_id: int, db: Session = Depends(get_db), admin: User = 
 # ---------- reminders ----------
 
 @router.post("/reminders/run")
-def run_reminders(hours: int | None = None, db: Session = Depends(get_db), _: User = Depends(admin_only)):
+def run_reminders(hours: int | None = None, db: Session = Depends(get_db), admin: User = Depends(admin_only)):
     """Send interview and drive reminders for events starting in the next `hours` (default 24). Idempotent."""
     if hours is not None and not 1 <= hours <= 168:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "hours must be between 1 and 168")
     result = send_reminders(db, hours)
+    audit(db, admin, "REMINDERS_RUN", "reminders", None, hours=hours or settings.reminder_hours, **{
+        k: v for k, v in result.items() if isinstance(v, int)})
     db.commit()
     return result

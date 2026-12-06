@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import ApplicationStatus, JobType, OfferStatus, PlacementStatus, VerificationStatus
 from app.schemas.student import EventOut, InterviewOut
+from app.schemas.base import InputModel
 
 
 def _clean_list(values: list[str], limit: int) -> list[str]:
@@ -12,14 +13,14 @@ def _clean_list(values: list[str], limit: int) -> list[str]:
     return list(reversed(unique.values()))[:limit]
 
 
-class CompanyProfileUpdate(BaseModel):
+class CompanyProfileUpdate(InputModel):
     company_name: str = Field(min_length=2, max_length=200)
     contact_person: str = Field(min_length=2, max_length=150)
     phone: str = Field(pattern=r"^[6-9]\d{9}$")
     company_profile: str = Field(min_length=10, max_length=5000)
 
 
-class JobIn(BaseModel):
+class JobIn(InputModel):
     title: str = Field(min_length=3, max_length=200)
     job_type: JobType
     description: str = Field(min_length=10, max_length=5000)
@@ -106,11 +107,11 @@ class ApplicantOut(BaseModel):
     timeline: list[EventOut] = []
 
 
-class StatusUpdate(BaseModel):
+class StatusUpdate(InputModel):
     status: Literal["SHORTLISTED", "INTERVIEWED", "SELECTED", "REJECTED"]
 
 
-class InterviewIn(BaseModel):
+class InterviewIn(InputModel):
     scheduled_at: datetime
     mode: Literal["Online", "Offline"]
     location: str = Field(min_length=2, max_length=200, description="Meeting link or venue")

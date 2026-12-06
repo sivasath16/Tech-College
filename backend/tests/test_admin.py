@@ -25,7 +25,8 @@ def _drive(**over):
 
 def _actions():
     with SessionLocal() as db:
-        return [a.action for a in db.query(AuditLog).order_by(AuditLog.id)]
+        # Sign-ins are audited too; these tests are about the actions taken while signed in.
+        return [a.action for a in db.query(AuditLog).filter(AuditLog.action != "LOGIN").order_by(AuditLog.id)]
 
 
 # ---------- access control ----------
@@ -122,7 +123,7 @@ def test_manual_placement_status_change_is_audited(client):
     r = client.put(f"{A}/students/{sid}/placement-status", json={"placement_status": "PLACED"}, headers=_admin(client))
     assert r.json()["placement_status"] == "PLACED"
     assert client.put(f"{A}/students/{sid}/placement-status", json={"placement_status": "MAYBE"}, headers=_admin(client)).status_code == 422
-    logs = client.get(f"{A}/audit-logs", headers=_admin(client)).json()
+    logs = client.get(f"{A}/audit-logs?action=PLACEMENT_STATUS_CHANGED", headers=_admin(client)).json()
     assert logs[0]["action"] == "PLACEMENT_STATUS_CHANGED" and logs[0]["details"]["current"] == "PLACED"
     assert logs[0]["admin_email"] == "admin@college.edu"
 
@@ -292,5 +293,5 @@ def test_recruiter_approval_still_logged(client):
     with SessionLocal() as db:
         rid = db.query(Recruiter).one().id
     client.post(f"{A}/recruiters/{rid}/approve", headers=_admin(client))
-    logs = client.get(f"{A}/audit-logs", headers=_admin(client)).json()
+    logs = client.get(f"{A}/audit-logs?action=RECRUITER_APPROVED", headers=_admin(client)).json()
     assert logs[0]["action"] == "RECRUITER_APPROVED" and logs[0]["details"]["company"] == "Acme Corp"

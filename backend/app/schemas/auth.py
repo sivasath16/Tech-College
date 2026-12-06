@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.core.security import is_strong_password
 from app.models.enums import PlacementStatus, Role, VerificationStatus
+from app.schemas.base import InputModel
 
 MOBILE_RE = re.compile(r"^[6-9]\d{9}$")
 
@@ -22,7 +23,7 @@ def _check_password(v: str) -> str:
     return v
 
 
-class OtpSendRequest(BaseModel):
+class OtpSendRequest(InputModel):
     mobile: str
 
     _mobile = field_validator("mobile")(_check_mobile)
@@ -34,14 +35,14 @@ class OtpSendResponse(BaseModel):
     dev_otp: str | None = None
 
 
-class OtpVerifyRequest(BaseModel):
+class OtpVerifyRequest(InputModel):
     mobile: str
     code: str = Field(pattern=r"^\d{6}$")
 
     _mobile = field_validator("mobile")(_check_mobile)
 
 
-class StudentRegister(BaseModel):
+class StudentRegister(InputModel):
     college_id: str = Field(min_length=3, max_length=50)
     full_name: str = Field(min_length=2, max_length=150)
     email: EmailStr
@@ -68,9 +69,14 @@ class StudentRegister(BaseModel):
         return [s.strip() for s in v if s.strip()][:30]
 
 
-class LoginRequest(BaseModel):
+class LoginRequest(InputModel):
     email: EmailStr
     password: str
+
+
+class ChangePasswordRequest(InputModel):
+    current_password: str
+    new_password: str
 
 
 class TokenResponse(BaseModel):
@@ -118,7 +124,7 @@ class UserOut(BaseModel):
     recruiter: RecruiterOut | None = None
 
 
-class RejectRequest(BaseModel):
+class RejectRequest(InputModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
@@ -131,7 +137,7 @@ class StudentAdminOut(StudentOut):
     email: EmailStr
 
 
-class AnnouncementCreate(BaseModel):
+class AnnouncementCreate(InputModel):
     title: str = Field(min_length=3, max_length=200)
     body: str = Field(min_length=3)
 

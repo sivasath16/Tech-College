@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.models.enums import ApplicationStatus, JobType, PlacementStatus, RegistrationStatus, VerificationStatus
 from app.schemas.auth import StudentAdminOut
 from app.schemas.student import DocumentOut
+from app.schemas.base import InputModel
 
 
 def _clean(values: list[str], limit: int) -> list[str]:
@@ -48,7 +49,7 @@ class ActiveUpdate(BaseModel):
     is_active: bool
 
 
-class PlacementUpdate(BaseModel):
+class PlacementUpdate(InputModel):
     placement_status: PlacementStatus
 
 
@@ -71,7 +72,7 @@ class AdminJobOut(BaseModel):
     applicants: int
 
 
-class DriveIn(BaseModel):
+class DriveIn(InputModel):
     title: str = Field(min_length=3, max_length=200)
     company_name: str = Field(min_length=2, max_length=200)
     description: str = Field(min_length=10, max_length=5000)
@@ -129,6 +130,7 @@ class AuditLogOut(BaseModel):
     entity_type: str
     entity_id: int | None
     details: dict | None
+    ip_address: str | None = None
     created_at: datetime
     admin_email: str
 
@@ -145,7 +147,7 @@ class RegistrationRow(BaseModel):
     marked_at: datetime | None
 
 
-class AttendanceUpdate(BaseModel):
+class AttendanceUpdate(InputModel):
     status: Literal["PRESENT", "ABSENT"]
 
 

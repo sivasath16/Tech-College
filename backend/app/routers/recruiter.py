@@ -1,11 +1,10 @@
 from datetime import date, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
 from sqlalchemy import func, literal, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models import (
@@ -18,7 +17,7 @@ from app.schemas.recruiter import (
     StatusUpdate,
 )
 from app.notifications import notify
-from app.services import delete_file, record_event, save_document, save_logo, utcnow
+from app.services import delete_file, private_file, record_event, save_document, save_logo, utcnow
 
 router = APIRouter(prefix="/recruiter", tags=["Recruiter"])
 
@@ -163,8 +162,9 @@ def search_candidates(
     if min_cgpa is not None:
         query = query.where(Student.degree_cgpa >= min_cgpa)
     if q:
-        like = f"%{q.strip()}%"
-        query = query.where(Student.full_name.ilike(like) | Student.college_id.ilike(like))
+        term = q.strip()
+        query = query.where(Student.full_name.icontains(term, autoescape=True)
+                            | Student.college_id.icontains(term, autoescape=True))
     if placed is not None:
         is_placed = Student.placement_status == PlacementStatus.PLACED
         query = query.where(is_placed if placed else ~is_placed)
@@ -261,8 +261,7 @@ def download_resume(application_id: int, db: Session = Depends(get_db),
     a = _own_application(db, recruiter, application_id)
     if not a.student.resume_path:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Candidate has no resume")
-    path = settings.upload_dir / a.student.resume_path
-    return FileResponse(path, filename=f"{a.student.college_id}_resume{path.suffix}")
+    return private_file(a.student.resume_path, f"{a.student.college_id}_resume{Path(a.student.resume_path).suffix}")
 
 
 # ---------- offer letters ----------
@@ -299,7 +298,7 @@ def download_offer(application_id: int, db: Session = Depends(get_db),
     a = _own_application(db, recruiter, application_id)
     if a.offer is None or not a.offer.file_path:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No offer letter uploaded")
-    return FileResponse(settings.upload_dir / a.offer.file_path, filename=f"{a.student.college_id}_offer_letter.pdf")
+    return private_file(a.offer.file_path, f"{a.student.college_id}_offer_letter.pdf")
 
 
 # ---------- dashboard summary ----------

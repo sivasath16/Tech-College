@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.base import InputModel
 
 
 class PlacementStats(BaseModel):
@@ -79,7 +80,7 @@ class Metric(BaseModel):
         return v
 
 
-class AnalyticsIn(BaseModel):
+class AnalyticsIn(InputModel):
     title: str = Field(min_length=3, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     source: str = Field(min_length=2, max_length=200, description="Who produced the analysis, e.g. Data Science team")

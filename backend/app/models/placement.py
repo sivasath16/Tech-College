@@ -1,7 +1,7 @@
 from datetime import date, datetime
 
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import ARRAY, Boolean, Date, DateTime, Enum, ForeignKey, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import ARRAY, Boolean, CheckConstraint, Date, DateTime, Enum, ForeignKey, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -26,6 +26,7 @@ class StudentDocument(Base):
 
 class Job(Base):
     __tablename__ = "jobs"
+    __table_args__ = (CheckConstraint("min_cgpa >= 0 AND min_cgpa <= 10", name="ck_jobs_min_cgpa"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     recruiter_id: Mapped[int] = mapped_column(ForeignKey("recruiters.id", ondelete="CASCADE"), index=True)
@@ -113,6 +114,7 @@ class OfferLetter(Base):
 
 class PlacementDrive(Base):
     __tablename__ = "placement_drives"
+    __table_args__ = (CheckConstraint("min_cgpa >= 0 AND min_cgpa <= 10", name="ck_drives_min_cgpa"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(200))

@@ -1,11 +1,10 @@
-from datetime import date, timezone
+from datetime import date, datetime, timezone
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models import (
@@ -18,7 +17,8 @@ from app.schemas.admin import (
 )
 from app.schemas.auth import AnnouncementCreate, AnnouncementOut, RecruiterAdminOut, RejectRequest
 from app.notifications import eligible_student_users, notify, send_reminders
-from app.services import utcnow
+from app.audit import audit as _write_audit
+from app.services import private_file, utcnow
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 admin_only = require_roles(Role.ADMIN)
@@ -46,8 +46,8 @@ def _decide(db: Session, recruiter_id: int, admin: User, decision: VerificationS
     recruiter.verification_status = decision
     recruiter.rejection_reason = reason
     recruiter.verified_by = admin.id
-    db.add(AuditLog(admin_id=admin.id, action=f"RECRUITER_{decision.value}", entity_type="recruiter",
-                    entity_id=recruiter.id, details={"company": recruiter.company_name, "reason": reason}))
+    _audit(db, admin, f"RECRUITER_{decision.value}", "recruiter", recruiter.id, company=recruiter.company_name,
+           reason=reason)
     db.commit()
     return _recruiter_out(recruiter)
 
@@ -63,8 +63,7 @@ def reject_recruiter(recruiter_id: int, body: RejectRequest, db: Session = Depen
     return _decide(db, recruiter_id, admin, VerificationStatus.REJECTED, body.reason)
 
 
-def _audit(db: Session, admin: User, action: str, entity_type: str, entity_id: int | None, **details) -> None:
-    db.add(AuditLog(admin_id=admin.id, action=action, entity_type=entity_type, entity_id=entity_id, details=details))
+_audit = _write_audit
 
 
 # ---------- dashboard summary ----------
@@ -113,8 +112,10 @@ def list_students(q: str | None = None, department: str | None = None, min_cgpa:
                   db: Session = Depends(get_db), _: User = Depends(admin_only)):
     query = select(Student).join(User, Student.user_id == User.id).order_by(Student.id.desc())
     if q:
-        like = f"%{q.strip()}%"
-        query = query.where(Student.full_name.ilike(like) | Student.college_id.ilike(like) | User.email.ilike(like))
+        term = q.strip()  # icontains escapes % and _ so they search literally
+        query = query.where(Student.full_name.icontains(term, autoescape=True)
+                            | Student.college_id.icontains(term, autoescape=True)
+                            | User.email.icontains(term, autoescape=True))
     if department:
         query = query.where(func.lower(Student.department) == department.strip().lower())
     if min_cgpa is not None:
@@ -140,12 +141,14 @@ def student_detail(student_id: int, db: Session = Depends(get_db), _: User = Dep
 
 
 @router.get("/students/{student_id}/resume")
-def student_resume(student_id: int, db: Session = Depends(get_db), _: User = Depends(admin_only)):
+def student_resume(student_id: int, db: Session = Depends(get_db), admin: User = Depends(admin_only)):
     s = _get_student(db, student_id)
     if not s.resume_path:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Student has no resume")
-    path = settings.upload_dir / s.resume_path
-    return FileResponse(path, filename=f"{s.college_id}_resume{path.suffix}")
+    response = private_file(s.resume_path, f"{s.college_id}_resume{Path(s.resume_path).suffix}")
+    _audit(db, admin, "STUDENT_RESUME_VIEWED", "student", s.id, college_id=s.college_id)
+    db.commit()
+    return response
 
 
 @router.patch("/students/{student_id}/active", response_model=StudentRow)
@@ -403,7 +406,7 @@ def list_applications(status_filter: ApplicationStatus | None = None, job_id: in
     if job_id is not None:
         query = query.where(Application.job_id == job_id)
     if company:
-        query = query.where(Recruiter.company_name.ilike(f"%{company.strip()}%"))
+        query = query.where(Recruiter.company_name.icontains(company.strip(), autoescape=True))
     if department:
         query = query.where(func.lower(Student.department) == department.strip().lower())
     return [_application_row(a) for a in db.scalars(query).unique()]
@@ -431,7 +434,26 @@ def confirm_placement(application_id: int, db: Session = Depends(get_db), admin:
 # ---------- audit trail ----------
 
 @router.get("/audit-logs", response_model=list[AuditLogOut])
-def audit_logs(limit: int = 50, db: Session = Depends(get_db), _: User = Depends(admin_only)):
-    rows = db.scalars(select(AuditLog).options(joinedload(AuditLog.admin)).order_by(AuditLog.id.desc())
-                      .limit(max(1, min(limit, 200))))
+def audit_logs(action: str | None = None, entity_type: str | None = None, admin_email: str | None = None,
+               since: datetime | None = None, until: datetime | None = None, limit: int = Query(50, ge=1, le=200),
+               offset: int = Query(0, ge=0, le=1_000_000), db: Session = Depends(get_db),
+               _: User = Depends(admin_only)):
+    """Newest first. Filter by exact action / entity type, the acting admin's email (contains) or a time window."""
+    query = select(AuditLog).join(User, AuditLog.admin_id == User.id).options(joinedload(AuditLog.admin))
+    if action:
+        query = query.where(AuditLog.action == action)
+    if entity_type:
+        query = query.where(AuditLog.entity_type == entity_type)
+    if admin_email:
+        query = query.where(User.email.icontains(admin_email.strip(), autoescape=True))
+    if since:
+        query = query.where(AuditLog.created_at >= since)
+    if until:
+        query = query.where(AuditLog.created_at <= until)
+    rows = db.scalars(query.order_by(AuditLog.id.desc()).limit(limit).offset(offset))
     return [AuditLogOut.model_validate({**r.__dict__, "admin_email": r.admin.email}) for r in rows]
+
+
+@router.get("/audit-logs/actions", response_model=list[str])
+def audit_actions(db: Session = Depends(get_db), _: User = Depends(admin_only)):
+    return list(db.scalars(select(AuditLog.action).distinct().order_by(AuditLog.action)))

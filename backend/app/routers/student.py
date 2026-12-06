@@ -1,7 +1,7 @@
 from datetime import date
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -18,7 +18,9 @@ from app.schemas.student import (
     AttendanceOut, OfferDecision, OfferOut, OfferUpdateOut, ProfileUpdate,
 )
 from app.notifications import notify
-from app.services import CERTIFICATE_EXTS, RESUME_EXTS, delete_file, record_event, save_document, utcnow
+from app.services import (
+    CERTIFICATE_EXTS, RESUME_EXTS, delete_file, private_file, record_event, safe_filename, save_document, utcnow,
+)
 
 router = APIRouter(prefix="/student", tags=["Student"])
 
@@ -80,8 +82,7 @@ async def upload_resume(file: UploadFile = File(), db: Session = Depends(get_db)
 def download_resume(student: Student = Depends(current_student)):
     if not student.resume_path:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No resume uploaded")
-    path = settings.upload_dir / student.resume_path
-    return FileResponse(path, filename=f"{student.college_id}_resume{path.suffix}")
+    return private_file(student.resume_path, f"{student.college_id}_resume{Path(student.resume_path).suffix}")
 
 
 @router.post("/certificates", response_model=DocumentsOut, status_code=status.HTTP_201_CREATED)
@@ -91,7 +92,7 @@ async def upload_certificate(title: str = Form(min_length=2, max_length=150), fi
     if count >= settings.max_certificates:
         raise HTTPException(status.HTTP_409_CONFLICT, f"At most {settings.max_certificates} certificates allowed")
     path = await save_document(file, "certificates", CERTIFICATE_EXTS)
-    db.add(StudentDocument(student_id=student.id, title=title.strip(), original_name=(file.filename or "file")[:255],
+    db.add(StudentDocument(student_id=student.id, title=title.strip(), original_name=safe_filename(file.filename),
                            path=path))
     db.commit()
     return _documents_out(db, student)
@@ -107,7 +108,7 @@ def _own_certificate(db: Session, student: Student, doc_id: int) -> StudentDocum
 @router.get("/certificates/{doc_id}")
 def download_certificate(doc_id: int, db: Session = Depends(get_db), student: Student = Depends(current_student)):
     doc = _own_certificate(db, student, doc_id)
-    return FileResponse(settings.upload_dir / doc.path, filename=doc.original_name)
+    return private_file(doc.path, doc.original_name)
 
 
 @router.delete("/certificates/{doc_id}", response_model=DocumentsOut)
@@ -149,8 +150,10 @@ def list_jobs(job_type: JobType | None = None, q: str | None = None, db: Session
     if job_type:
         query = query.where(Job.job_type == job_type)
     if q:
-        like = f"%{q.strip()}%"
-        query = query.where(or_(Job.title.ilike(like), Recruiter.company_name.ilike(like), Job.location.ilike(like)))
+        term = q.strip()
+        query = query.where(or_(Job.title.icontains(term, autoescape=True),
+                                Recruiter.company_name.icontains(term, autoescape=True),
+                                Job.location.icontains(term, autoescape=True)))
     applied = _applied_map(db, student)
     return [_job_out(j, student, applied) for j in db.scalars(query)]
 
@@ -310,7 +313,7 @@ def download_offer_letter(application_id: int, db: Session = Depends(get_db),
     offer = _own_offer(db, student, application_id).offer
     if not offer.file_path:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No offer letter file uploaded yet")
-    return FileResponse(settings.upload_dir / offer.file_path, filename=f"{student.college_id}_offer_letter.pdf")
+    return private_file(offer.file_path, f"{student.college_id}_offer_letter.pdf")
 
 
 @router.post("/offers/{application_id}/respond", response_model=OfferUpdateOut)

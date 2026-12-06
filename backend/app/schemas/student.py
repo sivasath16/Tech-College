@@ -4,9 +4,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.enums import ApplicationStatus, JobType, OfferStatus, RegistrationStatus
+from app.schemas.base import InputModel
 
 
-class ProfileUpdate(BaseModel):
+class ProfileUpdate(InputModel):
     full_name: str = Field(min_length=2, max_length=150)
     department: str = Field(min_length=2, max_length=100)
     tenth_percent: float = Field(ge=0, le=100)
@@ -53,7 +54,7 @@ class JobOut(BaseModel):
     application_status: ApplicationStatus | None
 
 
-class ApplyRequest(BaseModel):
+class ApplyRequest(InputModel):
     job_id: int
 
 
@@ -122,7 +123,7 @@ class AttendanceOut(BaseModel):
     status: RegistrationStatus
 
 
-class OfferDecision(BaseModel):
+class OfferDecision(InputModel):
     decision: Literal["ACCEPT", "DECLINE"]
 
 

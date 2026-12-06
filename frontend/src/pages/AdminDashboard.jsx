@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import api from '../api'
+import AuditPanel from '../components/admin/AuditPanel'
 import AnnouncementsPanel from '../components/admin/AnnouncementsPanel'
 import ApplicationsPanel from '../components/admin/ApplicationsPanel'
 import DrivesPanel from '../components/admin/DrivesPanel'
@@ -12,7 +13,7 @@ import StudentsPanel from '../components/admin/StudentsPanel'
 const NAV = [
   ['overview', '📊', 'Overview'], ['students', '🎓', 'Students'], ['recruiters', '🏢', 'Recruiters'],
   ['jobs', '📝', 'Job Verification'], ['drives', '📅', 'Placement Drives'],
-  ['announcements', '📣', 'Announcements'], ['applications', '📋', 'Applications'], ['reports', '📈', 'Reports & Analytics'],
+  ['announcements', '📣', 'Announcements'], ['applications', '📋', 'Applications'], ['reports', '📈', 'Reports & Analytics'], ['audit', '🛡️', 'Audit Log'],
 ]
 
 export default function AdminDashboard() {
@@ -41,6 +42,7 @@ export default function AdminDashboard() {
         {view === 'drives' && <DrivesPanel onChange={loadSummary} />}
         {view === 'announcements' && <AnnouncementsPanel />}
         {view === 'reports' && <ReportsPanel />}
+        {view === 'audit' && <AuditPanel />}
         {view === 'applications' && <ApplicationsPanel onChange={loadSummary} />}
       </section>
     </div>

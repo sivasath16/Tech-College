@@ -40,7 +40,7 @@ def test_approval_writes_audit_log(client):
 
     _approved_recruiter(client)
     with SessionLocal() as db:
-        logs = db.query(AuditLog).all()
+        logs = db.query(AuditLog).filter(AuditLog.action != "LOGIN").all()
     assert len(logs) == 1 and logs[0].action == "RECRUITER_APPROVED"
 
 

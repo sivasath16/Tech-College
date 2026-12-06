@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import ARRAY, Boolean, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import ARRAY, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -16,16 +16,27 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[Role] = mapped_column(Enum(Role, name="role"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # bump to sign out everywhere
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    student: Mapped["Student | None"] = relationship(back_populates="user", uselist=False)
+    # The database cascades deletes (ON DELETE CASCADE); passive_deletes stops the ORM nulling the foreign key first.
+    student: Mapped["Student | None"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan",
+                                                     passive_deletes=True)
     recruiter: Mapped["Recruiter | None"] = relationship(
-        back_populates="user", uselist=False, foreign_keys="Recruiter.user_id"
+        back_populates="user", uselist=False, foreign_keys="Recruiter.user_id", cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
 class Student(Base):
     __tablename__ = "students"
+    __table_args__ = (
+        CheckConstraint("degree_cgpa >= 0 AND degree_cgpa <= 10", name="ck_students_cgpa"),
+        CheckConstraint("tenth_percent >= 0 AND tenth_percent <= 100", name="ck_students_tenth"),
+        CheckConstraint("twelfth_percent >= 0 AND twelfth_percent <= 100", name="ck_students_twelfth"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
@@ -85,7 +96,8 @@ class AuditLog(Base):
     entity_type: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[int | None] = mapped_column(Integer)
     details: Mapped[dict | None] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    ip_address: Mapped[str | None] = mapped_column(String(45))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
     admin: Mapped["User"] = relationship(foreign_keys=[admin_id])
 

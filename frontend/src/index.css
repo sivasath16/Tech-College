@@ -97,3 +97,5 @@ main:has(.admin) { max-width: 1240px; }
 .metric { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
 .tablewrap { overflow-x: auto; } td.num, th.num { text-align: right; }
 @media (max-width: 600px) { .barrow { grid-template-columns: 110px 1fr 56px; } }
+
+td.nowrap, th.nowrap { white-space: nowrap; }

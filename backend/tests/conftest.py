@@ -1,12 +1,15 @@
 import os
+import shutil
 
 os.environ["DATABASE_URL"] = "postgresql+psycopg://localhost/placement_portal_test"
 os.environ["UPLOAD_DIR"] = "/tmp/placement_test_uploads"
 os.environ["ENVIRONMENT"] = "development"
+os.environ["BCRYPT_ROUNDS"] = "4"  # fast hashing for tests; production uses 12
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.core.config import settings  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
@@ -14,10 +17,28 @@ from app.models import Role, User  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 PASSWORD = "Passw0rdOK"
+PDF = b"%PDF-1.4\n" + b"0" * 64
+
+
+def make_docx(extra: dict[str, bytes] | None = None) -> bytes:
+    """A minimal but structurally valid .docx (zip with the required parts)."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", "<w:document/>")
+        for name, data in (extra or {}).items():
+            z.writestr(name, data)
+    return buf.getvalue()
 
 
 @pytest.fixture(autouse=True)
 def fresh_db():
+    shutil.rmtree(settings.upload_dir, ignore_errors=True)  # every test starts with an empty upload folder
+    (settings.upload_dir / "logos").mkdir(parents=True)
+    engine.dispose()  # pooled connections cache prepared statements that point at the types dropped below
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
