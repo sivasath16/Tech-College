@@ -37,7 +37,7 @@ export default function CandidatesPanel() {
       {error && <div className="alert error">{error}</div>}
       <p className="muted">{rows ? `${rows.length} candidate${rows.length === 1 ? '' : 's'} found` : 'Searching…'} · contact details are shared once a student applies to your posting.</p>
       {rows?.length > 0 && (
-        <div className="card">
+        <div className="card scroll">
           <table>
             <thead><tr><th>College ID</th><th>Name</th><th>Department</th><th>CGPA</th><th>Skills</th><th>Status</th></tr></thead>
             <tbody>

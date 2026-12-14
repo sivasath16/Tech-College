@@ -4,14 +4,14 @@ from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.audit import audit
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models import (
-    AnalyticsOutput, Application, ApplicationStatus, DriveRegistration, Job, OfferLetter, OfferStatus,
+    AnalyticsOutput, Application, ApplicationEvent, ApplicationStatus, DriveRegistration, Job, OfferLetter, OfferStatus,
     PlacementDrive, PlacementStatus, Recruiter, RegistrationStatus, Role, Student, User,
 )
 from app.notifications import send_reminders
@@ -32,83 +32,75 @@ def _pct(part: int, whole: int) -> float:
 PIPELINE = [AS.APPLIED, AS.SHORTLISTED, AS.INTERVIEW_SCHEDULED, AS.INTERVIEWED, AS.SELECTED]
 
 
-def _reached(a: Application, stage: ApplicationStatus) -> bool:
-    """True if the application is at, or ever got as far as, `stage`. A rejected application keeps the furthest
-    stage it reached, read from its status history; applications that predate the history fall back on status."""
-    seen = [PIPELINE.index(x) for x in [a.status, *(e.to_status for e in a.events)] if x in PIPELINE]
-    return max(seen, default=0) >= PIPELINE.index(stage)
+def _reached(stage: ApplicationStatus):
+    """SQL condition: the application is at, or ever got as far as, `stage`. A rejected application keeps the
+    furthest stage it reached, read from its status history (`application_events`)."""
+    later = PIPELINE[PIPELINE.index(stage):]
+    ever = select(ApplicationEvent.id).where(ApplicationEvent.application_id == Application.id,
+                                            ApplicationEvent.to_status.in_(later)).exists()
+    return Application.status.in_(later) | ever
 
 
 def _students(db: Session) -> list[Student]:
     return list(db.scalars(select(Student)))
 
 
-def _apps(db: Session) -> list[Application]:
-    return list(db.scalars(select(Application).options(joinedload(Application.job).joinedload(Job.recruiter),
-                                                       joinedload(Application.student), joinedload(Application.offer),
-                                                       joinedload(Application.events))).unique())
-
-
 # ---------- report builders (shared by the JSON and CSV endpoints) ----------
+# Every figure is aggregated by PostgreSQL: a report costs a handful of queries however many rows there are.
 
 def placement_stats(db: Session) -> PlacementStats:
-    students, apps = _students(db), _apps(db)
-    placed = sum(s.placement_status == PlacementStatus.PLACED for s in students)
+    students, placed = db.execute(select(func.count(), func.count().filter(
+        Student.placement_status == PlacementStatus.PLACED)).select_from(Student)).one()
+    applications, applied = db.execute(select(func.count(), func.count(func.distinct(Application.student_id)))
+                                       .select_from(Application)).one()
     by_status = {s.value: 0 for s in AS}
-    for a in apps:
-        by_status[a.status.value] += 1
-    offers = [a.offer for a in apps if a.offer]
+    by_status.update({k.value: v for k, v in db.execute(
+        select(Application.status, func.count()).group_by(Application.status))})
     offers_by = {s.value: 0 for s in OfferStatus}
-    for o in offers:
-        offers_by[o.status.value] += 1
+    offers_by.update({k.value: v for k, v in db.execute(
+        select(OfferLetter.status, func.count()).group_by(OfferLetter.status))})
     decided = offers_by["ACCEPTED"] + offers_by["DECLINED"]
-    applied = len({a.student_id for a in apps})
     return PlacementStats(
-        students=len(students), placed=placed, unplaced=len(students) - placed,
-        placement_percent=_pct(placed, len(students)), students_applied=applied, applications=len(apps),
-        applications_by_status=by_status, selection_rate=_pct(by_status["SELECTED"], len(apps)),
+        students=students, placed=placed, unplaced=students - placed,
+        placement_percent=_pct(placed, students), students_applied=applied, applications=applications,
+        applications_by_status=by_status, selection_rate=_pct(by_status["SELECTED"], applications),
         offers_by_status=offers_by, offer_acceptance_rate=_pct(offers_by["ACCEPTED"], decided),
-        avg_applications_per_student=round(len(apps) / len(students), 2) if students else 0.0)
+        avg_applications_per_student=round(applications / students, 2) if students else 0.0)
 
 
 def department_report(db: Session) -> list[DepartmentRow]:
-    groups: dict[str, list[Student]] = defaultdict(list)
-    names: dict[str, str] = {}
-    for s in _students(db):
-        key = s.department.strip().lower()
-        names.setdefault(key, s.department.strip())
-        groups[key].append(s)
-    apps_by_student = defaultdict(list)
-    for a in _apps(db):
-        apps_by_student[a.student_id].append(a)
+    key = func.lower(func.trim(Student.department))
+    apps = {k: (n, sel) for k, n, sel in db.execute(
+        select(key, func.count(Application.id), func.count(Application.id).filter(Application.status == AS.SELECTED))
+        .select_from(Application).join(Student, Application.student_id == Student.id).group_by(key))}
     rows = []
-    for key, members in groups.items():
-        placed = sum(s.placement_status == PlacementStatus.PLACED for s in members)
-        apps = [a for s in members for a in apps_by_student[s.id]]
+    for k, name, n, placed, cgpa in db.execute(select(
+            key, func.min(func.trim(Student.department)), func.count(),
+            func.count().filter(Student.placement_status == PlacementStatus.PLACED), func.avg(Student.degree_cgpa))
+            .group_by(key)):
+        applications, selected = apps.get(k, (0, 0))
         rows.append(DepartmentRow(
-            department=names[key], students=len(members), placed=placed, placement_percent=_pct(placed, len(members)),
-            applications=len(apps), selected=sum(a.status == AS.SELECTED for a in apps),
-            avg_cgpa=round(sum(float(s.degree_cgpa) for s in members) / len(members), 2)))
+            department=name, students=n, placed=placed, placement_percent=_pct(placed, n),
+            applications=applications, selected=selected, avg_cgpa=round(float(cgpa), 2)))
     return sorted(rows, key=lambda r: (-r.placement_percent, r.department))
 
 
 def company_report(db: Session) -> list[CompanyRow]:
-    recruiters = list(db.scalars(select(Recruiter).order_by(Recruiter.company_name)))
     jobs_per = dict(db.execute(select(Job.recruiter_id, func.count()).group_by(Job.recruiter_id)).all())
-    by_company = defaultdict(list)
-    for a in _apps(db):
-        by_company[a.job.recruiter_id].append(a)
+    stats = {rid: row for rid, *row in db.execute(
+        select(Job.recruiter_id, func.count(Application.id),
+               func.count().filter(_reached(AS.SHORTLISTED)), func.count().filter(_reached(AS.INTERVIEWED)),
+               func.count().filter(Application.status == AS.SELECTED),
+               func.count(OfferLetter.id), func.count().filter(OfferLetter.status == OfferStatus.ACCEPTED))
+        .select_from(Application).join(Job, Application.job_id == Job.id)
+        .outerjoin(OfferLetter, OfferLetter.application_id == Application.id).group_by(Job.recruiter_id))}
     rows = []
-    for r in recruiters:
-        apps = by_company[r.id]
-        selected = sum(a.status == AS.SELECTED for a in apps)
+    for r in db.scalars(select(Recruiter).order_by(Recruiter.company_name)):
+        total, shortlisted, interviewed, selected, issued, accepted = stats.get(r.id, (0,) * 6)
         rows.append(CompanyRow(
-            recruiter_id=r.id, company_name=r.company_name, jobs=jobs_per.get(r.id, 0), applications=len(apps),
-            shortlisted=sum(_reached(a, AS.SHORTLISTED) for a in apps),
-            interviewed=sum(_reached(a, AS.INTERVIEWED) for a in apps), selected=selected,
-            offers_issued=sum(a.offer is not None for a in apps),
-            offers_accepted=sum(a.offer is not None and a.offer.status == OfferStatus.ACCEPTED for a in apps),
-            selection_rate=_pct(selected, len(apps))))
+            recruiter_id=r.id, company_name=r.company_name, jobs=jobs_per.get(r.id, 0), applications=total,
+            shortlisted=shortlisted, interviewed=interviewed, selected=selected, offers_issued=issued,
+            offers_accepted=accepted, selection_rate=_pct(selected, total)))
     return sorted(rows, key=lambda r: (-r.selected, r.company_name))
 
 
@@ -134,17 +126,14 @@ def drive_report(db: Session) -> list[DriveReportRow]:
 
 
 def application_summary(db: Session) -> list[JobSummaryRow]:
-    by_job = defaultdict(list)
-    for a in _apps(db):
-        by_job[a.job_id].append(a)
-    rows = []
-    for job in db.scalars(select(Job).options(joinedload(Job.recruiter)).order_by(Job.id)):
-        apps = by_job[job.id]
-        rows.append(JobSummaryRow(
-            job_id=job.id, title=job.title, company_name=job.recruiter.company_name, applicants=len(apps),
-            shortlisted=sum(a.status == AS.SHORTLISTED for a in apps),
-            interviewed=sum(a.status in (AS.INTERVIEW_SCHEDULED, AS.INTERVIEWED) for a in apps),
-            selected=sum(a.status == AS.SELECTED for a in apps), rejected=sum(a.status == AS.REJECTED for a in apps)))
+    count = lambda *statuses: func.count().filter(Application.status.in_(statuses))
+    rows = [JobSummaryRow(job_id=j, title=t, company_name=c, applicants=n, shortlisted=sh, interviewed=iv, selected=se,
+                          rejected=rj)
+            for j, t, c, n, sh, iv, se, rj in db.execute(
+                select(Job.id, Job.title, Recruiter.company_name, func.count(Application.id), count(AS.SHORTLISTED),
+                       count(AS.INTERVIEW_SCHEDULED, AS.INTERVIEWED), count(AS.SELECTED), count(AS.REJECTED))
+                .select_from(Job).join(Recruiter, Job.recruiter_id == Recruiter.id)
+                .outerjoin(Application, Application.job_id == Job.id).group_by(Job.id, Recruiter.company_name))]
     return sorted(rows, key=lambda r: (-r.applicants, r.job_id))
 
 

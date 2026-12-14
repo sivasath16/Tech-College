@@ -1,6 +1,8 @@
 # College Placement Management Portal
 
-React (Vite) + FastAPI + PostgreSQL. Phase 2: landing page, authentication, user management. Phase 3: student dashboard, profile, document uploads, jobs, applications, drives.
+React (Vite) + FastAPI + PostgreSQL. Version 1.0.0. Students, recruiters and the placement cell manage registration, postings, applications, interviews, offers, drives and reports in one application.
+
+**Start here:** [handover summary](docs/HANDOVER.md) · [technical documentation](docs/ARCHITECTURE.md) · [API reference](docs/API.md) · [database setup](docs/DATABASE.md) · [deployment](docs/DEPLOYMENT.md) · [demo script](docs/DEMO.md) · [final test report](docs/FINAL_TEST_REPORT.md)
 
 ## Backend
 ```bash
@@ -13,7 +15,7 @@ createdb placement_portal
 .venv/bin/python -m scripts.seed_demo  # Phase 3 demo recruiters, jobs, drives, student asha@college.edu / Passw0rdOK
 .venv/bin/uvicorn app.main:app --reload --port 8000   # Swagger: http://localhost:8000/docs
 ```
-Tests (needs a `placement_portal_test` database): `createdb placement_portal_test && .venv/bin/python -m pytest -q` (257 tests, about 40 seconds)
+Tests (needs a `placement_portal_test` database): `createdb placement_portal_test && .venv/bin/python -m pytest -q` (267 tests, about 40 seconds)
 
 ## Frontend
 ```bash
@@ -30,6 +32,7 @@ cd frontend && npm install && cp .env.example .env && npm run dev   # http://loc
   - Email is off until `SMTP_HOST` is set in `.env` (see `.env.example`); without it notifications stay in-app and emails are logged and skipped.
   - Reminders: `.venv/bin/python -m scripts.send_reminders` (run hourly from cron; see `docs/DEPLOYMENT.md` for the crontab line and a systemd timer) or the Admin "Send reminders now" button.
 - Security & testing (Phase 8): login lock-out and OTP throttling, change password (signs out other sessions), upload content checks and private, attachment-only downloads, security headers and request-size limit, append-only audit log (Admin **Audit Log** page, includes sign-ins, report exports and resume views), production start-up guard.
-  - Docs: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) (all `.env` settings, **SMTP setup, hourly reminders cron/systemd**, HTTPS, database roles, go-live checklist), [`docs/SECURITY.md`](docs/SECURITY.md) (controls and the tests that prove them), [`docs/SYSTEM_TEST_REPORT.md`](docs/SYSTEM_TEST_REPORT.md) (257 tests, 99% coverage, defects found and fixed).
+  - Docs: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) (all `.env` settings, **SMTP setup, hourly reminders cron/systemd**, HTTPS, database roles, go-live checklist), [`docs/SECURITY.md`](docs/SECURITY.md) (controls and the tests that prove them), [`docs/SYSTEM_TEST_REPORT.md`](docs/SYSTEM_TEST_REPORT.md) (Phase 8: 257 tests, 99% coverage, defects found and fixed).
 - Roles (STUDENT / RECRUITER / ADMIN) enforced by `require_roles` on the API and `ProtectedRoute` in the UI.
 - Default admin (change in `.env`): `admin@college.edu` / `Admin@12345`.
+- Final validation (Phase 9): browser end-to-end test and responsive-layout check in [`e2e/`](e2e/README.md), performance tuning (lists and reports 4-50x faster, Admin application list paged), generated API and schema documents (kept in step with the code by tests), Docker Compose and nginx deployment files. See [`docs/FINAL_TEST_REPORT.md`](docs/FINAL_TEST_REPORT.md).

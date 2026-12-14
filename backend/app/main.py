@@ -17,13 +17,14 @@ log = logging.getLogger("placement")
 if problems := production_config_problems():
     raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
 
-app = FastAPI(title="College Placement Management Portal API", version="0.8.0")
+app = FastAPI(title="College Placement Management Portal API", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
+    expose_headers=["X-Total-Count", "Content-Disposition", "Retry-After"],
 )
 app.add_middleware(SecurityMiddleware)  # added last so it wraps everything, including CORS preflight responses
 

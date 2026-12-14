@@ -1,4 +1,4 @@
-# Deployment guide: configuration, email and scheduled reminders
+# Deployment guide: configuration, email, reminders and release steps
 
 This guide covers what has to be configured before the portal runs in production. All settings are environment
 variables, read from `backend/.env` (never commit that file) or from the process environment.
@@ -200,12 +200,71 @@ cd ../frontend && npm ci && VITE_API_URL=https://placement.college.edu npm run b
   Run `alembic upgrade head` as the owner role, and the API as `portal_app`.
 - Back up both the database (`pg_dump`) and `UPLOAD_DIR` together; they refer to each other.
 
-## 6. Go-live checklist
+## 6. Option A: Docker Compose (one machine)
+
+`docker-compose.yml` at the repository root starts PostgreSQL, the API and an nginx web container that serves the built
+frontend and forwards `/api` and `/media` to the API. The browser talks to a single address, so no CORS or API URL
+needs to be configured in the frontend.
+
+```bash
+cp deploy.env.example .env       # replace every value: passwords, SECRET_KEY, PUBLIC_URL (your https address)
+docker compose up -d --build     # builds both images, runs `alembic upgrade head`, starts the API
+docker compose exec api python -m scripts.seed          # creates the admin from ADMIN_EMAIL / ADMIN_PASSWORD
+docker compose ps                # db and api should be "healthy"
+curl -s http://localhost:8080/health
+```
+
+- The stack runs with `ENVIRONMENT=production`, so the start-up guard applies: `PUBLIC_URL` must be a real address (not
+  `localhost`) and the secrets must not be the defaults. Put HTTPS in front of port 8080 (load balancer, Caddy, certbot).
+- Data lives in two volumes, `pgdata` and `uploads`. Back up both (section 5).
+- Reminders: run the script inside the API container from the host's crontab:
+  `0 * * * * cd /srv/placement-portal && docker compose exec -T api python -m scripts.send_reminders >> /var/log/placement-reminders.log 2>&1`
+- The compose file uses one database role for migrations and the API. For the stricter two-role setup of section 5, create
+  `portal_app` as shown there and put its credentials in `DATABASE_URL`.
+- Update: `git pull && docker compose up -d --build` (migrations run on start). Roll back by checking out the previous tag and rebuilding.
+- The images could not be built on the development machine used for this project because the Docker daemon there stopped
+  during the build, so run the commands above once on the target server and check `docker compose ps` before go-live. The
+  pieces were verified separately: the API starts in production mode against a fresh database with `alembic upgrade head`
+  and `scripts.seed`, and the frontend builds with relative API URLs (`VITE_API_URL` empty).
+
+## 7. Option B: without Docker (systemd + nginx)
+
+1. Install Python 3.14, Node 22, PostgreSQL 17 and nginx. Create the database and roles (section 5).
+2. `cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`, write `backend/.env` (section 1), then
+   `alembic upgrade head` and `python -m scripts.seed`.
+3. API service, `/etc/systemd/system/placement-api.service`:
+
+   ```ini
+   [Unit]
+   Description=Placement portal API
+   After=network.target postgresql.service
+
+   [Service]
+   User=portal
+   WorkingDirectory=/srv/placement-portal/backend
+   EnvironmentFile=/srv/placement-portal/backend/.env
+   ExecStart=/srv/placement-portal/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips=127.0.0.1
+   Restart=on-failure
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   `sudo systemctl enable --now placement-api`
+4. Frontend: `cd frontend && npm ci && VITE_API_URL= npm run build`, copy `dist/` to `/var/www/placement`.
+5. nginx: use `frontend/deploy/nginx.conf` as the site file, change `root` to `/var/www/placement`, replace `http://api:8000`
+   with `http://127.0.0.1:8000`, and copy `frontend/deploy/proxy.inc` to `/etc/nginx/conf.d/proxy.inc`. Add HTTPS with certbot.
+6. Install the reminders cron line or timer (section 3).
+
+## 8. Go-live checklist
 
 - [ ] `ENVIRONMENT=production`, unique `SECRET_KEY` and `ADMIN_PASSWORD`, real `CORS_ORIGINS`; the API starts without the safety-check error
 - [ ] `alembic upgrade head` completed; `alembic current` shows `c7e4a9d21f10` (head) or later
+- [ ] `GET /health` returns `{"status":"ok"}` through the public address, and the response carries `Strict-Transport-Security`
 - [ ] HTTPS in front of the API and the frontend
 - [ ] SMTP test message received; a real notification shows `SENT`
 - [ ] Cron line or systemd timer installed; the log shows a run in the last hour
-- [ ] Application database role separated from the owner; backups scheduled for the database and `UPLOAD_DIR`
-- [ ] Admin signs in, opens **Audit Log** and sees the `LOGIN` entry with the expected IP address
+- [ ] Application database role separated from the owner; backups scheduled for the database and `UPLOAD_DIR`; one restore tested
+- [ ] Admin signs in, changes the initial password (**Account → Change password**), opens **Audit Log** and sees the `LOGIN` entry with the expected IP address
+- [ ] `seed_demo` was **not** run; no account uses the password `Passw0rdOK`
+- [ ] SMS gateway connected, or registration kept private (the mock OTP is logged on the server)

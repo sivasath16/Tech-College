@@ -2,18 +2,25 @@ import { useCallback, useEffect, useState } from 'react'
 import api, { errorMessage } from '../../api'
 import { fmtDate, StatusBadge } from '../student/format'
 
+const PAGE = 100
 const STATUSES = ['', 'APPLIED', 'SHORTLISTED', 'INTERVIEW_SCHEDULED', 'INTERVIEWED', 'SELECTED', 'REJECTED']
 
 export default function ApplicationsPanel({ onChange }) {
   const [f, setF] = useState({ status_filter: '', company: '', department: '' })
   const [rows, setRows] = useState(null)
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(0)
   const [msg, setMsg] = useState(null)
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const set = (k) => (e) => { setPage(0); setF({ ...f, [k]: e.target.value }) }
 
   const load = useCallback(async () => {
-    const params = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ''))
-    try { setRows((await api.get('/admin/applications', { params })).data) } catch (e) { setMsg({ ok: false, text: errorMessage(e) }) }
-  }, [f])
+    const params = { ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '')), limit: PAGE, offset: page * PAGE }
+    try {
+      const res = await api.get('/admin/applications', { params })
+      setRows(res.data)
+      setTotal(Number(res.headers['x-total-count'] ?? res.data.length))
+    } catch (e) { setMsg({ ok: false, text: errorMessage(e) }) }
+  }, [f, page])
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t) }, [load])
 
   const confirm = async (a) => {
@@ -31,7 +38,15 @@ export default function ApplicationsPanel({ onChange }) {
         </div>
       </div>
       {msg && <div className={`alert ${msg.ok ? 'ok' : 'error'}`}>{msg.text}</div>}
-      <p className="muted">{rows ? `${rows.length} application${rows.length === 1 ? '' : 's'}` : 'Loading…'}</p>
+      <p className="muted">
+        {rows ? (total ? `Showing ${page * PAGE + 1}–${page * PAGE + rows.length} of ${total} application${total === 1 ? '' : 's'}` : '0 applications') : 'Loading…'}
+        {total > PAGE && (
+          <span className="pager">
+            <button className="btn small outline" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+            <button className="btn small outline" disabled={(page + 1) * PAGE >= total} onClick={() => setPage(page + 1)}>Next</button>
+          </span>
+        )}
+      </p>
       {rows?.length > 0 && (
         <div className="card scroll">
           <table>

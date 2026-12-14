@@ -1,9 +1,9 @@
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
 
 from app.core.database import get_db
 from app.core.deps import require_roles
@@ -31,7 +31,7 @@ def _recruiter_out(r: Recruiter) -> RecruiterAdminOut:
 @router.get("/recruiters", response_model=list[RecruiterAdminOut])
 def list_recruiters(status_filter: VerificationStatus | None = None, db: Session = Depends(get_db),
                     _: User = Depends(admin_only)):
-    query = select(Recruiter).order_by(Recruiter.id.desc())
+    query = select(Recruiter).options(joinedload(Recruiter.user)).order_by(Recruiter.id.desc())
     if status_filter:
         query = query.where(Recruiter.verification_status == status_filter)
     return [_recruiter_out(r) for r in db.scalars(query)]
@@ -110,7 +110,8 @@ def _get_student(db: Session, student_id: int) -> Student:
 def list_students(q: str | None = None, department: str | None = None, min_cgpa: float | None = None,
                   placement_status: PlacementStatus | None = None, is_active: bool | None = None,
                   db: Session = Depends(get_db), _: User = Depends(admin_only)):
-    query = select(Student).join(User, Student.user_id == User.id).order_by(Student.id.desc())
+    query = (select(Student).join(User, Student.user_id == User.id).options(contains_eager(Student.user))
+             .order_by(Student.id.desc()))
     if q:
         term = q.strip()  # icontains escapes % and _ so they search literally
         query = query.where(Student.full_name.icontains(term, autoescape=True)
@@ -175,8 +176,9 @@ def set_placement_status(student_id: int, body: PlacementUpdate, db: Session = D
 
 # ---------- job posting verification ----------
 
-def _job_out(db: Session, job: Job) -> AdminJobOut:
-    applicants = db.scalar(select(func.count()).select_from(Application).where(Application.job_id == job.id)) or 0
+def _job_out(db: Session, job: Job, applicants: int | None = None) -> AdminJobOut:
+    if applicants is None:
+        applicants = db.scalar(select(func.count()).select_from(Application).where(Application.job_id == job.id)) or 0
     return AdminJobOut(
         id=job.id, title=job.title, job_type=job.job_type, company_name=job.recruiter.company_name,
         description=job.description, location=job.location, salary=job.salary, required_skills=job.required_skills,
@@ -192,7 +194,8 @@ def list_jobs(status_filter: VerificationStatus | None = None, db: Session = Dep
     query = select(Job).options(joinedload(Job.recruiter)).order_by(Job.id.desc())
     if status_filter:
         query = query.where(Job.verification_status == status_filter)
-    return [_job_out(db, j) for j in db.scalars(query)]
+    counts = dict(db.execute(select(Application.job_id, func.count()).group_by(Application.job_id)).all())
+    return [_job_out(db, j, counts.get(j.id, 0)) for j in db.scalars(query)]
 
 
 def _decide_job(db: Session, job_id: int, admin: User, decision: VerificationStatus, reason: str | None):
@@ -393,14 +396,13 @@ def _application_row(a: Application) -> AdminApplicationOut:
 
 
 @router.get("/applications", response_model=list[AdminApplicationOut])
-def list_applications(status_filter: ApplicationStatus | None = None, job_id: int | None = None,
-                      company: str | None = None, department: str | None = None, db: Session = Depends(get_db),
-                      _: User = Depends(admin_only)):
+def list_applications(response: Response, status_filter: ApplicationStatus | None = None, job_id: int | None = None,
+                      company: str | None = None, department: str | None = None,
+                      limit: int = Query(500, ge=1, le=1000), offset: int = Query(0, ge=0),
+                      db: Session = Depends(get_db), _: User = Depends(admin_only)):
+    """Newest first, paged. `X-Total-Count` carries the number of rows matching the filters."""
     query = (select(Application).join(Job).join(Recruiter, Job.recruiter_id == Recruiter.id)
-             .join(Student, Application.student_id == Student.id)
-             .options(joinedload(Application.job).joinedload(Job.recruiter), joinedload(Application.student),
-                      joinedload(Application.interviews))
-             .order_by(Application.updated_at.desc(), Application.id.desc()))
+             .join(Student, Application.student_id == Student.id))
     if status_filter:
         query = query.where(Application.status == status_filter)
     if job_id is not None:
@@ -409,7 +411,11 @@ def list_applications(status_filter: ApplicationStatus | None = None, job_id: in
         query = query.where(Recruiter.company_name.icontains(company.strip(), autoescape=True))
     if department:
         query = query.where(func.lower(Student.department) == department.strip().lower())
-    return [_application_row(a) for a in db.scalars(query).unique()]
+    response.headers["X-Total-Count"] = str(db.scalar(select(func.count()).select_from(query.subquery())) or 0)
+    page = (query.options(contains_eager(Application.job).contains_eager(Job.recruiter),
+                          contains_eager(Application.student), selectinload(Application.interviews))
+            .order_by(Application.updated_at.desc(), Application.id.desc()).limit(limit).offset(offset))
+    return [_application_row(a) for a in db.scalars(page).unique()]
 
 
 @router.post("/applications/{application_id}/confirm-placement", response_model=AdminApplicationOut)
